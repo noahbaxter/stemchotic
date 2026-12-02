@@ -22,11 +22,11 @@ Also on [dichoticstudios.com](https://dichoticstudios.com/plugins/stemchotic).
 
 Stemchotic is currently in Beta on macOS, Windows, and Linux.
 
-- Pick the instruments you want and that's what you get. Each uses my preferred splitting model either for quality or speed, but you're able to easily set alternate model at any time.
+- Pick the instruments you want and that's what you get. Each uses my preferred splitting model either for quality or speed, but you're able to easily set an alternate model at any time.
 - Drum-kit splitting into kick / snare / toms / cymbals (choice of 4/5/6-pieces).
 - Routes to the best open models (BS-RoFormer, DrumSep, Demucs) and handles all downloads.
 - Automatically sets up GPU acceleration if you have the hardware for it.
-- Useable as an interactive TUI for normies or one-line CLI for scripting.
+- Usable as an interactive TUI for normies or a one-line CLI for scripting.
 
 ## Install
 
@@ -40,9 +40,9 @@ Use the download button for your platform above, then:
 1. Double-click `Stemchotic.exe`. Windows will say "Windows protected your PC", so click **More info** then **Run anyway**.
 
 **Linux**
-1. Mark `Stemchotic` executable and run it from a terminal.
+1. Mark `Stemchotic` executable and run it from a terminal. Afterwards it should appear in your app menu.
 
-The first launch downloads a Python virtual environment and the audio engine, 1-2.5 GB depending on your hardware, so give it a few minutes. After that it'll open in seconds.
+The first launch downloads a Python virtual environment and the audio engine, 1-2.5 GB depending on your hardware, so give it a few minutes. After that it should open in seconds from then on.
 
 Separation models download the first time you use each one (50-670 MB apiece) and
 are cached for repeat use. The list is sourced from python-audio-separator; the `models.json` in
@@ -51,27 +51,37 @@ BS-Roformer-SW). Each model is pulled from its public host on first use.
 
 ## Using it
 
-1. Open Stemchotic (double-click it).
-2. Scroll the part list and press **Space** to select each stem you want.
-3. Press **S** to start splitting.
-4. Type the path to your audio file, or just drag the file onto the window.
-5. Stemchotic separates the stems, names them clearly, and drops them in the same folder as the original.
+1. Press **Space** to select each stem you want.
+2. Press **S** to start splitting.
+3. Type or drag in the path to an audio file or a folder containing audio files.
+4. Stemchotic separates the stems, names them clearly, and drops them in the same folder as the original.
+
+A folder splits the audio files directly inside it. Subfolders, video files
+(mp4/mkv/webm) and stems (detected by our naming convention) from earlier runs are skipped. If two files share a name,
+only the higher quality one is split.
 
 That's the whole loop. If you want more control the window has two panes, **Tab**
-switches between **Stem Selection** (left) and **Settings** (right). Each highlighted
-stem shows the model it'll use, and the line under the box is the plan. **M** opens the Model 
-picker screen. Settings cover **Quality** (Best / Fast), **Scope** (only your stems or 
-everything the models make), **Drum kit** (4/5/6-piece, from a song or an existing drum stem), 
-and output format.
+switches between **Stem Selection** (left) and **Settings** (right). Each
+stem shows the model it'll use, and the line under the box is the plan. **M** opens the Model
+picker screen. **+ Residual** at the bottom writes an addition file that is the mix minus your picks.
+
+Settings:
+
+- **Format**: WAV, FLAC or MP3
+- **Quality**: Best or Fast preset
+- **Scope**: only your stems, or everything the models make
+- **Drum Options** (with Drums selected): 4/5/6-piece kit split, from a song or an existing drum stem
+- **Compute** (for NVIDIA installs): GPU or CPU
 
 ### Maintenance flags
 
-If you have any issues, these maintenance flags can be run in a command line.
+If you have any issues, run the app from a terminal with one of these flags. On
+macOS the binary is `/Applications/Stemchotic.app/Contents/MacOS/stemchotic-launcher`.
 
 | Flag | What it does |
 |---|---|
 | `--clean` | Reinstalls the app and env; asks before touching downloaded models |
-| `--setup` | Re-runs the hardware/GPU question |
+| `--setup` | Retries a GPU setup that failed |
 | `--offline` | Skips the update check and launches from the local install |
 | `--uninstall` | Removes everything it installed (cache, state, logs, menu entry); leaves the launcher |
 
@@ -80,12 +90,14 @@ If you have any issues, these maintenance flags can be run in a command line.
 <details>
 <summary><b>Command line</b> (presets, flags, scripting)</summary>
 
-For scripting and power users (run from a source checkout; the installed launcher
-binary accepts the same arguments). Pass a preset and/or an audio file, plus flags:
+Pass a preset or `--stems`, then an audio file or folder. The examples run from
+source, and the installed binary takes the same arguments.
 
 ```sh
 python stemchotic.py                     # interactive picker
 python stemchotic.py drums song.wav -y   # a preset, headless
+python stemchotic.py drums songs/ -y     # every audio file in a folder
+python stemchotic.py --stems Vocals,Bass song.wav
 python stemchotic.py --list              # list presets
 ```
 
@@ -95,9 +107,9 @@ python stemchotic.py --list              # list presets
 |---|---|
 | `vocals` | Vocals + Instrumental (BS-RoFormer) |
 | `instrumental` | Instrumental only |
-| `band` | Drums, Bass, Vocals, Guitar, Piano, Other (Drums/Bass via HTDemucs, others via BS-Roformer-SW, vocals via RoFormer) |
-| `drums` | Drums, single file |
-| `bass` | Bass, single file |
+| `band` | Drums, Bass, Vocals, Guitar, Piano, Other (on Best: vocals via BS-RoFormer, the rest via BS-Roformer-SW) |
+| `drums` | Drums only |
+| `bass` | Bass only |
 | `kit` | Drums + 5-piece DrumSep cascade (kick/snare/toms/hh/cymbals) |
 | `kit4` | Drums + 4-piece cascade (hh merged into cymbals) |
 | `kit6` | Drums + 6-piece cascade (kick/snare/toms/hh/ride/crash) |
@@ -114,7 +126,7 @@ python stemchotic.py --list              # list presets
 | `--residual` | Also write `[Residual]` = mix minus your picks |
 | `--split off\|4\|5\|6` | Drum-kit split |
 | `--source song\|stem` | Treat the input as a full song or an existing drum stem |
-| `-y`, `--yes` | Skip per-model download prompts |
+| `-y`, `--yes` | Skip the model download confirmation |
 
 </details>
 
@@ -133,7 +145,8 @@ pip install -r requirements.txt    # installs audio-separator + the chotic-ui su
 ```
 
 On Apple Silicon this pulls `audio-separator[cpu]` (CoreML acceleration). For an
-NVIDIA GPU, change the extra to `[gpu]` in `requirements.txt`.
+NVIDIA GPU, install `requirements-gpu.txt` instead. For AMD/Intel on Windows, use
+`requirements-dml.txt`.
 
 </details>
 

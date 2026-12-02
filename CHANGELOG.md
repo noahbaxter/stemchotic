@@ -5,6 +5,9 @@ publishes the matching `## <version>` section as the GitHub release notes.
 Keep entries short and plain, and only list things a user actually sees or
 notices. No internals (build, CI, tests, refactors).
 
+## 0.9.12
+- Stemchotic can now split all top level files in a folder
+
 ## 0.9.11
 - Files with non English characters should now properly work on Windows instead of failing with "File not found".
 - Choosing CPU mode on Windows no longer prevents Stemchotic from opening.
