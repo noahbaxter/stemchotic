@@ -3,7 +3,7 @@
 Stemchotic entry point.
 
   stemchotic.py                   -> TUI: highlight stems, separate
-  stemchotic.py <preset> <file>   -> direct: run a CLI preset on a file
+  stemchotic.py <preset> <path>   -> direct: run a CLI preset on a file or folder
   stemchotic.py --list            -> list presets
 """
 
@@ -19,21 +19,22 @@ from src.core import device
 from src.core.engines import (
     CLI_PRESETS, STEM_OPTIONS, plan_text, resolve, category_model, DEFAULT_QUALITY,
 )
+from src.core.inputs import find_audio
 from src.core.model_cache import missing_models, confirm_downloads
 from src.core.separator import run
 
 
 def clean_path(raw: str) -> str:
     """Normalize a typed or dragged-in path: outer quotes, shell escapes
-    (drag-and-drop pastes 'My\\ Song.flac'), ~. If the result still isn't a
-    file, salvage the last quoted segment that is one (messy paste recovery)."""
+    (drag-and-drop pastes 'My\\ Song.flac'), ~. If the result still doesn't
+    exist, salvage the last quoted segment that is a file (messy paste recovery)."""
     s = raw.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
         s = s[1:-1]
     if os.name != "nt":
         s = re.sub(r"\\(.)", r"\1", s)
     s = os.path.expanduser(s)
-    if not os.path.isfile(s):
+    if not os.path.exists(s):
         for quoted in re.findall(r"'([^']+)'|\"([^\"]+)\"", raw):
             cand = os.path.expanduser(quoted[0] or quoted[1])
             if os.path.isfile(cand):
@@ -66,12 +67,33 @@ def list_presets():
     print("\n  (or run with no args for the interactive picker)\n")
 
 
-def do_run(selected, input_file, output_format="WAV", models=None, one_pass=None,
+def do_run(selected, input_path, output_format="WAV", models=None, one_pass=None,
            assume_yes=False, quality=DEFAULT_QUALITY, keep_all=False,
            kit_split="off", kit_source="song", residual=False):
-    print(f"\n  Plan: {plan_text(selected, models, one_pass, quality, keep_all, kit_split, kit_source, residual)}")
-    print(f"  Output -> next to {input_file}\n")
+    """Split a file, or every audio file in a folder."""
+    plan = plan_text(selected, models, one_pass, quality, keep_all, kit_split, kit_source, residual)
+    print(f"\n  Plan: {plan}")
     passes = resolve(selected, models, one_pass, quality, kit_split, kit_source)
+    if not passes:
+        print("\n  Error: Nothing selected.")
+        return 1
+
+    is_folder = os.path.isdir(input_path)
+    files = [input_path]
+    if is_folder:
+        try:
+            files, skipped = find_audio(input_path)
+        except OSError as e:
+            print(f"\n  Error: {e}")
+            return 1
+        for path in skipped:
+            print(f"  Skipping {os.path.basename(path)} (earlier output or duplicate name)")
+        if not files:
+            print(f"\n  Error: No audio files in {input_path}")
+            return 1
+        print(f"  {len(files)} file{'s' if len(files) > 1 else ''} in {input_path}")
+    print(f"  Output -> {'into' if is_folder else 'next to'} {input_path}\n")
+
     rhythm = category_model("rhythm", quality, models)
     print("  Checking model cache...")
     if not confirm_downloads(missing_models(passes, rhythm), assume_yes):
@@ -81,24 +103,34 @@ def do_run(selected, input_file, output_format="WAV", models=None, one_pass=None
         print(f"  {m}")
         applog.write(m)
 
-    applog.write(f"Run: {input_file} -> {plan_text(selected, models, one_pass, quality, keep_all, kit_split, kit_source, residual)}")
-    try:
-        outputs = run(
-            selected, input_file,
-            output_format=output_format,
-            models=models, one_pass=one_pass,
-            progress=_progress,
-            quality=quality, keep_all=keep_all,
-            kit_split=kit_split, kit_source=kit_source, residual=residual,
-        )
-    except Exception as e:
-        applog.write(f"Separation failed: {e!r}\n" + traceback.format_exc().rstrip())
-        print(f"\n  Error: {e}")
-        return 1
-    print("\n  Stems written:")
-    for path in outputs:
-        print(f"    {path}")
-    return 0
+    outputs, failed = [], []
+    for i, input_file in enumerate(files, 1):
+        if is_folder:
+            print(f"\n  File {i}/{len(files)}: {os.path.basename(input_file)}")
+        applog.write(f"Run: {input_file} -> {plan}")
+        try:
+            outputs += run(
+                selected, input_file,
+                output_format=output_format,
+                models=models, one_pass=one_pass,
+                progress=_progress,
+                quality=quality, keep_all=keep_all,
+                kit_split=kit_split, kit_source=kit_source, residual=residual,
+            )
+        except Exception as e:
+            # One bad file shouldn't sink the rest of a folder.
+            applog.write(f"Separation failed: {e!r}\n" + traceback.format_exc().rstrip())
+            print(f"\n  Error: {e}")
+            failed.append(input_file)
+    if outputs:
+        print("\n  Stems written:")
+        for path in outputs:
+            print(f"    {path}")
+    if failed and is_folder:
+        print(f"\n  Failed ({len(failed)}/{len(files)}):")
+        for path in failed:
+            print(f"    {path}")
+    return 1 if failed else 0
 
 
 def run_tui():
@@ -131,14 +163,14 @@ def run_tui():
             return 0
 
         try:
-            input_file = input_with_esc("\n  Audio file: ")
+            input_path = input_with_esc("\n  Audio file or folder: ")
         except CancelInput:
             continue
-        if not input_file.strip():
+        if not input_path.strip():
             continue
 
         do_run(
-            choice["selected"], clean_path(input_file),
+            choice["selected"], clean_path(input_path),
             output_format=choice["output_format"],
             models=choice.get("models"), one_pass=choice.get("one_pass"),
             quality=choice.get("quality", DEFAULT_QUALITY),
@@ -158,8 +190,8 @@ def main(argv=None):
     bootstrap("Stemchotic")
     applog.init(__version__)
     parser = argparse.ArgumentParser(prog="stemchotic", description="Easy stem separation.")
-    parser.add_argument("preset", nargs="?", help="Preset key (see --list), or the input file")
-    parser.add_argument("input", nargs="?", help="Input audio file")
+    parser.add_argument("preset", nargs="?", help="Preset key (see --list), or the input path")
+    parser.add_argument("input", nargs="?", help="Audio file, or a folder of them")
     parser.add_argument("--stems", help="Explicit selection, comma-separated (overrides the preset)")
     parser.add_argument("--quality", choices=["best", "fast"], default=DEFAULT_QUALITY,
                         help="Model tier (default best)")
@@ -187,21 +219,21 @@ def main(argv=None):
     device.apply_pref_at_startup()
 
     # Disambiguate the positionals. With one positional that isn't a known preset,
-    # treat it as the input (no preset) when it's an existing file OR when
+    # treat it as the input (no preset) when it's an existing path OR when
     # selection flags were given (so a bare-input headless run works).
-    preset, input_file = args.preset, args.input
+    preset, input_path = args.preset, args.input
     flags_given = bool(args.stems or args.split or args.source)
-    if preset and input_file is None and preset not in CLI_PRESETS and (
-        flags_given or os.path.isfile(clean_path(preset))
+    if preset and input_path is None and preset not in CLI_PRESETS and (
+        flags_given or os.path.exists(clean_path(preset))
     ):
-        preset, input_file = None, preset
+        preset, input_path = None, preset
 
     if preset and preset not in CLI_PRESETS:
         print(f"Unknown preset '{preset}'. Use --list to see options.")
         return 1
-    if input_file is None:
+    if input_path is None:
         if preset:
-            print("Missing input file. Usage: stemchotic [preset] <file>  (or no args for the picker)")
+            print("Missing input. Usage: stemchotic [preset] <file|folder>  (or no args for the picker)")
             return 1
         return run_tui()   # no args at all -> interactive picker
 
@@ -225,7 +257,7 @@ def main(argv=None):
     residual = args.residual and not keep_all   # same exclusion as the TUI
 
     return do_run(
-        selected, clean_path(input_file),
+        selected, clean_path(input_path),
         output_format=args.fmt.upper(), assume_yes=args.yes,
         quality=args.quality, keep_all=keep_all,
         kit_split=kit_split, kit_source=kit_source, residual=residual,
